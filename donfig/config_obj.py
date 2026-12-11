@@ -192,7 +192,10 @@ def _load_config_file(path: str) -> dict[str, Any] | None:
 
 
 def collect_env(
-    prefix: str, env: Mapping[str, str] | None = None, deprecations: Mapping[str, str | None] | None = None
+    prefix: str,
+    env: Mapping[str, str] | None = None,
+    deprecations: Mapping[str, str | None] | None = None,
+    case_sensitive: bool = False,
 ) -> dict[str, Any]:
     """Collect config from environment variables
 
@@ -200,7 +203,7 @@ def collect_env(
     turns these into config variables of the form ``{"foo": {"bar-baz": 123}}``
     It transforms the key and value in the following way:
 
-    -  Lower-cases the key text
+    -  Lower-cases the key text (unless ``case_sensitive=True``)
     -  Treats ``__`` (double-underscore) as nested access
     -  Calls ``ast.literal_eval`` on the value
 
@@ -217,7 +220,10 @@ def collect_env(
     prefix_len = len(prefix)
     for name, value in env.items():
         if name.startswith(prefix):
-            varname = name[prefix_len:].lower().replace("__", ".")
+            varname = name[prefix_len:]
+            if not case_sensitive:
+                varname = varname.lower()
+            varname = varname.replace("__", ".")
             try:
                 d[varname] = ast.literal_eval(value)
             except (SyntaxError, ValueError):
@@ -410,6 +416,7 @@ class Config:
         root_env_var: str | None = None,
         env_prefix: str | None = None,
         deprecations: Mapping[str, str | None] | None = None,
+        env_case_sensitive: bool = False,
     ):
         if root_env_var is None:
             root_env_var = f"{name.upper()}_ROOT_CONFIG"
@@ -443,6 +450,7 @@ class Config:
         self.name = name
         self.env_prefix = env_prefix
         self.env = env
+        self.env_case_sensitive = env_case_sensitive
         self.main_path = main_path
         self.paths = paths
         self.defaults: list[Mapping[str, Any]] = list(defaults) if defaults is not None else []
@@ -496,7 +504,7 @@ class Config:
         # yaml is a hard dependency, so its loader is always available.
         configs.extend(collect_yaml(paths=paths))
 
-        configs.append(collect_env(self.env_prefix, env=env))
+        configs.append(collect_env(self.env_prefix, env=env, case_sensitive=self.env_case_sensitive))
 
         return merge(*configs)
 

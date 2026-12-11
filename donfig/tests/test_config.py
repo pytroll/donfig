@@ -252,6 +252,79 @@ def test_env() -> None:
     assert res == expected
 
 
+def test_env_case_sensitive() -> None:
+    env = {
+        ENV_PREFIX + "ABC": "uppercase value",
+        ENV_PREFIX + "abc": "lowercase value",
+        ENV_PREFIX + "Mixed_Key": "123",
+        ENV_PREFIX + "MSG__CHANNEL": "VIS",
+        ENV_PREFIX + "MSG__sub_Key": "True",
+        "OTHER_KEY": "not included",
+    }
+
+    res = collect_env(ENV_PREFIX, env, case_sensitive=True)
+    assert res == {
+        "ABC": "uppercase value",
+        "abc": "lowercase value",
+        "Mixed_Key": 123,
+        "MSG": {"CHANNEL": "VIS", "sub_Key": True},
+    }
+
+    # default behavior still lowercases keys
+    res_lower = collect_env(ENV_PREFIX, {ENV_PREFIX + "MSG__CHANNEL": "VIS"})
+    assert res_lower == {"msg": {"channel": "VIS"}}
+
+
+def test_config_env_case_sensitive() -> None:
+    env = {
+        "myproject_ABC": "another uppercase value",
+        "myproject_abc": "another lowercase value",
+        "myproject_MSG__Channel_Name": "IR",
+        "MYPROJECT_ABC": "ignored prefix",
+    }
+    config = Config(
+        "myproject",
+        paths=[],
+        env=env,
+        env_prefix="myproject_",
+        env_case_sensitive=True,
+    )
+    assert config.get("ABC") == "another uppercase value"
+    assert config.get("abc") == "another lowercase value"
+    assert config.get("MSG.Channel_Name") == "IR"
+    assert config.get("MSG.Channel-Name") == "IR"
+    assert "msg" not in config
+
+    # YAML with uppercase/mixed-case keys overridden by case-sensitive env vars
+    yaml_data = {"MSG": {"Channel_Name": "VIS", "scale": 1}, "MTG": {"mode": "day"}}
+    with tmpfile(extension="yaml") as fn:
+        with open(fn, "w") as f:
+            yaml.dump(yaml_data, f)
+
+        collected = config.collect(
+            paths=[fn], env={"myproject_MSG__Channel_Name": "IR", "myproject_MTG__mode": "night"}
+        )
+        assert collected == {"MSG": {"Channel_Name": "IR", "scale": 1}, "MTG": {"mode": "night"}}
+
+        config.refresh(paths=[fn], env={"myproject_MSG__Channel_Name": "WV"})
+        assert config.to_dict() == {"MSG": {"Channel_Name": "WV", "scale": 1}, "MTG": {"mode": "day"}}
+
+    # Serialization preserves env_case_sensitive
+    unpickled = cloudpickle.loads(cloudpickle.dumps(config))
+    assert unpickled.env_case_sensitive is True
+
+
+def test_config_env_case_sensitive_os_environ(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ENV_PREFIX + "MSG__CHANNEL", "IR")
+    config_cs = Config(CONFIG_NAME, paths=[], env_case_sensitive=True)
+    assert config_cs.get("MSG.CHANNEL") == "IR"
+    assert "msg" not in config_cs
+
+    config_default = Config(CONFIG_NAME, paths=[])
+    assert config_default.get("msg.channel") == "IR"
+    assert "MSG" not in config_default
+
+
 def test_collect() -> None:
     a = {"x": 1, "y": {"a": 1}}
     b = {"x": 2, "z": 3, "y": {"b": 2}}
